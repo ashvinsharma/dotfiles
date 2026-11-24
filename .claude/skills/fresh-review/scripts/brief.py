@@ -3,12 +3,15 @@
 repo, base/head branch, checkout path, the linked issue text verbatim, and neutral facts passed with --fact.
 It deliberately never reads (and so cannot leak) the MR description, MR notes/threads, reviews, or chat context.
 
-  python3 brief.py --project <group/project|id> --iid N [--worktree DIR | --repo DIR] [--fact "text"]... [--fixtures DIR]
+  python3 brief.py --project <group/project|id> --iid N [--worktree DIR | --repo DIR] [--issue N|group/project#N]...
+                   [--fact "text"]... [--fixtures DIR]
+  Issue source, in order: the MR's closing issues, else --issue, else issue-<N> in the head branch name.
 
 Prints the brief on stdout. Exit 1 when the MR cannot be fetched. A missing issue is reported on stderr and in the brief.
 """
 import argparse
 import os
+import re
 import sys
 from urllib.parse import quote
 
@@ -54,6 +57,8 @@ def main():
     ap.add_argument("--worktree")
     ap.add_argument("--repo", help="local checkout to look the worktree up in (default ~/workspace/<project>)")
     ap.add_argument("--fact", action="append", default=[], help="bare neutral fact (repeatable); no opinions, no rationale")
+    ap.add_argument("--issue", action="append", default=[],
+                    help="issue to brief with when the MR links none: N or group/project#N (repeatable)")
     ap.add_argument("--fixtures")
     a = ap.parse_args()
 
@@ -65,12 +70,27 @@ def main():
         print(f"cannot fetch {base}: {src.warnings}", file=sys.stderr)
         return 1
     issues = src.get(f"{base}/closes_issues", []) or []
+    refs = a.issue
+    if not issues and not refs:   # fall back to the branch-name convention fix/issue-<N>-..., issue-<N>-...
+        m = re.search(r"(?:^|/)issue-(\d+)(?:-|$)", mr.get("source_branch", ""))
+        if m:
+            refs = [m.group(1)]
+            print(f"note: no closing issue linked; using #{m.group(1)} from the branch name", file=sys.stderr)
+    for ref in ([] if issues else refs):
+        proj, _, n = ref.rpartition("#")
+        proj = proj or a.project
+        ipid = proj if proj.isdigit() else quote(proj, safe="")
+        it = src.get(f"projects/{ipid}/issues/{n}", None)
+        if it:
+            issues.append(it)
+        else:
+            print(f"warning: cannot fetch issue {ref}", file=sys.stderr)
     if issues:
         issue = "\n\n".join(f"{i.get('references', {}).get('full', '#' + str(i['iid']))}: {i['title']}\n\n{i.get('description') or '(empty)'}"
                             for i in issues)
     else:
         issue = "(no issue is linked to this change; judge the diff on its own merits and say what you assumed)"
-        print("warning: no closing issue linked; ask the user for the issue text and re-run with it", file=sys.stderr)
+        print("warning: no issue found (none linked, no --issue, none in the branch name); proceeding without it", file=sys.stderr)
     checkout = a.worktree or (None if a.fixtures else worktree_for(a.repo or os.path.expanduser(f"~/workspace/{a.project}"),
                                                                    mr["source_branch"]))
     if not checkout:

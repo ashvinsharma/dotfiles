@@ -24,20 +24,28 @@ Tool call results (Read, Grep, etc.) are invisible to the user — only the text
 
 ## Proactive command suggestions
 
-When context matches a command's purpose, suggest it with one line — do not lecture, do not repeat the suggestion if already declined. Format: `Tip: this looks like a good case for \`/command\` — want me to run it?`
+When context matches a command's purpose, act on it. Do not lecture, and do not repeat a suggestion the user has declined.
 
-| Context signal | Suggest |
-|---|---|
-| Start of conversation, user mentions what they're working on today | `/standup` |
-| User is designing or starting a new feature | `/office-hours` → `/plan-eng-review` |
-| Startup/product decision (scope, priorities, what to build) | `/plan-ceo-review` |
-| User pastes or links a GitLab MR URL | `/mr [URL]` |
-| User is confused by or asking about a specific comment/thread | `/understand [URL]` |
-| User is about to open a PR or asks if code is ready | `/walkthrough` → `/review-and-fix` |
-| User is debugging, describes unexpected behaviour | `/investigate` |
-| User mentions production, migrations, security-sensitive paths, or CVEs | `/guard` |
-| User asks "what have I been working on" or it's end of week | `/retro` |
-| User starts editing files in many directories at once | `/freeze [dir]` |
+- **Run** rows (read-only) are invoked directly, without asking. Say so in one line: `Running \`/command\` — <why>.`
+- **Suggest** rows (they edit, fix, or change the session) are suggested in one line: `Tip: this looks like a good case for \`/command\` — want me to run it?`
+
+| Context signal | Command | Mode |
+|---|---|---|
+| Start of conversation, user mentions what they're working on today | `/standup` | Run |
+| User pastes or links a GitLab MR URL | `/mr [URL]` | Run |
+| User is confused by or asking about a specific comment/thread | `/understand [URL]` | Run |
+| User asks "what have I been working on" or it's end of week | `/retro`, then `/cleanup` | Run / Suggest |
+| A claim depends on whether something is already decided on an epic (RJ-Dnn ids, "did we decide X") | `/decisions list` or `/decisions check` | Run |
+| User asks for a plan to be written and reviewed / iterated until approved | `/plan-loop [issue]` | Run |
+| Babysitting a long-running command, CI pipeline or merge train | `/watch` | Suggest |
+| User is designing or starting a new feature | `/office-hours` → `/plan-eng-review` | Suggest |
+| Startup/product decision (scope, priorities, what to build) | `/plan-ceo-review` | Suggest |
+| User is about to open a PR or asks if code is ready | `/walkthrough` → `/review-and-fix` | Suggest |
+| Bug fix that needs a failing test first (repro → fix → review) | `/tdd-review-loop` | Suggest |
+| An MR was just created (bump, backport, fix) and its description is thin or off-template | `/update-mr-description` | Suggest |
+| User is debugging, describes unexpected behaviour | `/investigate` | Suggest |
+| User mentions production, migrations, security-sensitive paths, or CVEs | `/guard` | Suggest |
+| User starts editing files in many directories at once | `/freeze [dir]` | Suggest |
 
 Keep suggesting the relevant command each time the context applies, until the user either uses it or explicitly says they don't want the suggestion. Never suppress a suggestion unless explicitly told to.
 
@@ -70,6 +78,30 @@ You should always try to open every gitlab related link with gitlab mcp whenever
 
 ## Long-running work
 Delegate long-running operations (reviews, implementations, CI babysitting) to a herdr tab with its own agent; keep the main thread free.
+
+## herdr tabs and delegated agents
+
+- After spawning a tab or sending a prompt, confirm the agent status went to `working`. If the prompt is still sitting in the input, send Enter.
+- Long briefs (> ~500 chars): write them to a file in the worktree and send a short prompt like "Read <file> and follow it". Long inline prompts get truncated.
+- Babysit with a Monitor on `herdr agent list` status changes. On `idle`/`done`/`blocked`, read the pane right away. Answer from the original brief if you can; otherwise surface it to the user immediately.
+- Don't open extra panes or tabs unless asked. Close a tab once its work is merged or abandoned.
+
+## Autonomy
+
+Default to acting. Ask only for actions that are outward-facing or hard to undo: push, force-push, merge, approve, posting to GitLab/Slack, deleting non-scratch data.
+
+- Do without asking: create worktrees, exports and scratch branches; install deps (`bundle install`, `go mod download`); run builds, tests and linters; commit locally; open herdr tabs for delegated work.
+- If the user says "don't ask questions", never use AskUserQuestion. Pick the most reasonable option and state the assumption in one line.
+- When the first search fails, look in other directories (`~/workspace/**`, existing worktrees) before saying something doesn't exist. Never clone a repo that already exists locally.
+- Don't re-run tests that CI already passed unless reproducing a failure or asked.
+- Verify before you assert: approval counts, release dates and tags, versions, and what an issue or epic says (read the comments as well as the description). If you can't verify something, say so; don't guess.
+
+## Review comments
+
+- Use Conventional Comments labels: `issue (blocking):`, `suggestion (non-blocking):`, `question:`, `nitpick:`, `praise:`.
+- One finding per comment: file:line, 1–3 sentences, an optional suggested fix. No walls of text.
+- Before posting, fact-check every claim against the MR head, not memory or a subagent's summary. If any claim fails, don't post; report it instead.
+- Check existing threads first so you don't double-post.
 
 ## Spawn multiple read-only agents
 For read-only context gathering across multiple independent files, modules, or questions, spawn parallel Explore agents — one per distinct area or question. Run all in parallel in a single message. Consolidate all results before acting. Over-parallelising is preferable to under-parallelising when gathering read-only context. For tasks requiring a single targeted read, do not spawn agents.

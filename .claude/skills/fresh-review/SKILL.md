@@ -11,14 +11,16 @@ The value is the **absence of shared context**: the reviewer builds its own mode
 
 ## 1. Build the brief (deterministic)
 
+Always run it from `$HOME`, never from inside an exported MR checkout, because mise fails on the checkout's config file:
+
 ```bash
-python3 ~/.claude/skills/fresh-review/scripts/brief.py --project <group/project> --iid <N> [--worktree <dir>] [--fact "<neutral fact>"]...
+cd ~ && python3 ~/.claude/skills/fresh-review/scripts/brief.py --project <group/project> --iid <N> [--worktree <dir>] [--issue <N|group/project#N>] [--fact "<neutral fact>"]...
 ```
 
-The script reads only the MR's branches and its closing issue(s). It never reads the MR description, notes or reviews, so it cannot leak them. The diff base is the MR's **target** branch (stacked MRs don't target main).
+The script reads only the MR's branches and its issue(s). It never reads the MR description, notes or reviews, so it cannot leak them. The diff base is the MR's **target** branch (stacked MRs don't target main).
 
-- No worktree for the head branch → pass `--worktree`, or tell the user. Never create one yourself.
-- No linked issue → ask the user for the issue text; do not paraphrase from memory.
+- No worktree for the head branch → create one yourself, then pass `--worktree`: `git -C <repo> fetch origin <head> && git -C <repo> worktree add <repo>/.claude/worktrees/<head with / → -> origin/<head>`. For a fork MR, fetch `refs/merge-requests/<iid>/head` instead.
+- Issue source: closing issues → `--issue` → `issue-<N>` in the branch name. If none is found, proceed without one and say so in the report. Don't ask the user, and don't paraphrase an issue from memory.
 - `--fact`: only bare, checkable facts the reviewer can't easily find (e.g. "gitlab-org/fleeting/taskscaler is a dependency of this repo"). Never an interpretation, a trade-off or a reason.
 
 ## 2. Spawn
