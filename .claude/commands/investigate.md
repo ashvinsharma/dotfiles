@@ -90,3 +90,19 @@ Now that the root cause is confirmed:
 4. Unfreeze the directory
 
 The regression test is not optional. A fix without a regression test is incomplete.
+
+---
+
+## Save findings (default, no need to ask)
+
+At the end of every investigation, including read-only ones that stop before Phase 4, write the results to the ai-workflow-artifacts repo. Do not leave them only in the scratchpad. Follow the path rules in `/artifact`:
+
+```
+~/workspace/ai-workflow-artifacts/workflow-artifacts/{org}/{project}/{identifier}/
+  findings.md   # hypothesis/root cause, evidence, permalinks, asks, status (confirmed / not confirmed)
+  reply.md      # draft reply, if one was requested (never posted)
+```
+
+- RFH work items/issues go under `gitlab-com/request-for-help/{iid}/` (see the existing `5625/`).
+- If the directory already exists, update the files in place instead of creating new ones.
+- Do not commit. Report the paths and offer to commit.

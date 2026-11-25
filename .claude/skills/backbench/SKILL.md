@@ -121,6 +121,12 @@ Suspend requires `FF_SUSPENDABLE_ENVIRONMENTS = true` under `[runners.feature_fl
 ## Gotchas
 
 - **Always pass `-run`.** The embedded default suite is loaded alongside `-jobs-dir`.
+- **No fault injection (as of `e0bf54c`, Aug 2026).** To simulate lost or failed responses (e.g. trace `PATCH` → `EOF`),
+  point the runner at a ~30-line Go reverse proxy in front of backbench. The proxy forwards the request upstream, then
+  `w.(http.Hijacker).Hijack()` and `conn.Close()`, so the server processes it but the runner sees `EOF`. For final-update
+  retry paths, set `job_status_final_update_retry_limit = 3` in `[[runners]]` so a run takes seconds instead of ~9 min.
+- **Worktrees nested inside the main runner checkout** (e.g. `.claude/worktrees/*`) pick up the parent's `go.work`,
+  and `go build/test ./...` fails with "main module does not contain package". Prefix the commands with `GOWORK=off`.
 - **Files are loaded by directory.** Put each job of a multi-job flow in its own dir, or both get served at once.
 - **Jobs that touch the network from inside the job** (git clone, artifacts or cache via the helper) need the
   helper to reach backbench. If the runner's workers are remote VMs, `localhost` won't work. Use

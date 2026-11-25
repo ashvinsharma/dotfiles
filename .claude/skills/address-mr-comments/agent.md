@@ -62,7 +62,10 @@ reversal: say so, fix the code, hand the draft entry to `/decisions add` / `reve
 ## 4. Fix (normal mode) / plan (dry-run)
 
 1. Read the files in full context. Minimum change that satisfies the thread. No scope creep.
-2. Run the touched package's tests (`go test ./<pkg>/...`), plus the repo's lint on changed files if cheap.
+2. Before the push, run only the tests for the touched behaviour (`go test -run '<Affected|New>Tests' ./<pkg>/`),
+   plus the repo's lint on changed files if cheap. **Time box: 5 minutes.** Never block the push on the full suite
+   (a `-race` run of a large package can take 10+ min): CI runs it, or start it in the background after the push and
+   report the result. New tests must still fail without the fix and pass with it.
    **Never edit linter configs.** Never `--no-verify`.
 3. `git status` first: the MR carries logic only. No `coverage.out`, `.DS_Store`, scratch, `.gitignore`/config edits.
 4. One commit per thread. Verify with `git log -1` (a hook failure can leave no commit).
