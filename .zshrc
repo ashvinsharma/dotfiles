@@ -136,8 +136,7 @@ source /opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 
 source <(fzf --zsh)
 
-# Added by GDK bootstrap
-eval "$(/opt/homebrew/bin/mise activate zsh)"
+# Added by GDK bootstrap: mise activate moved to the end of this file.
 
 # Custom function that clones the remote repository according
 # to the location of the remote repository.
@@ -256,3 +255,6 @@ export GPG_TTY=$(tty)
 
 # fabro
 export PATH="/Users/ashvin/.fabro/bin:$PATH"
+
+# mise must be activated last so its tool paths win over earlier PATH edits.
+eval "$(/opt/homebrew/bin/mise activate zsh)"
