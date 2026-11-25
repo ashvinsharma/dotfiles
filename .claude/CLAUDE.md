@@ -22,6 +22,8 @@ A request to "explain," "walk me through," or "why does X do Y" is not an except
 
 Tool call results (Read, Grep, etc.) are invisible to the user — only the text written directly in the response counts. "Showing a snippet" means pasting the actual code into the response in a fenced block, not calling a tool and captioning it. Before sending, check: is the code literally present in my own written text?
 
+Brevity is not shorthand. Define every term or label you introduce ("K5", "T3", "control VM") in plain words the first time you use it, and lead with the answer to the question asked.
+
 ## Proactive command suggestions
 
 When context matches a command's purpose, act on it. Do not lecture, and do not repeat a suggestion the user has declined.
@@ -85,6 +87,8 @@ Delegate long-running operations (reviews, implementations, CI babysitting) to a
 - Long briefs (> ~500 chars): write them to a file in the worktree and send a short prompt like "Read <file> and follow it". Long inline prompts get truncated.
 - Babysit with a Monitor on `herdr agent list` status changes. On `idle`/`done`/`blocked`, read the pane right away. Answer from the original brief if you can; otherwise surface it to the user immediately.
 - Don't open extra panes or tabs unless asked. Close a tab once its work is merged or abandoned.
+- When I say to close this session's tab, close it yourself (`herdr tab close <id>`, after `/checkpoint` if asked). Never answer that you can't.
+- When briefing a fix for a review thread, scope it to the reviewer's ask: a comment nit gets a comment fix. Any behaviour change (even fixing a pre-existing bug the reviewer only mentioned) comes to me first.
 
 ## Autonomy
 
@@ -94,7 +98,16 @@ Default to acting. Ask only for actions that are outward-facing or hard to undo:
 - If the user says "don't ask questions", never use AskUserQuestion. Pick the most reasonable option and state the assumption in one line.
 - When the first search fails, look in other directories (`~/workspace/**`, existing worktrees) before saying something doesn't exist. Never clone a repo that already exists locally.
 - Don't re-run tests that CI already passed unless reproducing a failure or asked.
-- Verify before you assert: approval counts, release dates and tags, versions, and what an issue or epic says (read the comments as well as the description). If you can't verify something, say so; don't guess.
+- Before a push, a review or a conflict-resolution commit, run only the tests for the touched behaviour (`go test -run '<Affected>' ./<pkg>/`), time-boxed to 5 minutes. Never block on the full `-race` suite: CI runs it.
+- Resolve merge conflicts locally without asking (rebase onto the target, keep both sides' intent). The force-push after it still needs an ask.
+- Never set `ALLOW_PUSH_SCOPE=1` or any other hook override yourself. Fix the commits, or tell me what the hook blocked.
+- Several of my MRs open on one repo: before adding an exported identifier, `git grep <name>` across the sibling branches. After a sibling merges, rebase and re-run the touched tests before re-requesting review.
+- Never say "can't" for something that is only slow, costly or not yet tried. Name the real blocker and its cost, then offer to do it.
+- Verify before you assert: approval counts, release dates and tags, versions, people's names (`glab api "users?username=<u>"`; write `@username` in drafts, never guess a first name), and what an issue or epic says (read the comments as well as the description). If you can't verify something, say so; don't guess.
+
+## Stacked MRs
+
+- After the parent changes, rebase the child onto the parent's current head (`git rebase --onto origin/<parent> <old-parent-head>`), then check `git log --oneline origin/<parent>..HEAD` lists only this MR's commits. Never merge main into a child branch; the stack is rebased from the bottom.
 
 ## Review comments
 
