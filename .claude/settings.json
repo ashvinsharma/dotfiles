@@ -20,6 +20,7 @@
       "Bash(git commit:*)",
       "Bash(git diff:*)",
       "Bash(git log:*)",
+      "Bash(git push:*)",
       "Bash(git remote:*)",
       "Bash(git show:*)",
       "Bash(git status:*)",
@@ -32,6 +33,8 @@
       "Bash(ls:*)",
       "Bash(opencode run:*)",
       "Bash(pwd:*)",
+      "Bash(python3 /Users/ashvin/.claude/skills/address-mr-comments/scripts/mr_threads.py:*)",
+      "Bash(python3 ~/.claude/skills/address-mr-comments/scripts/mr_threads.py:*)",
       "Bash(stat:*)",
       "Bash(tail:*)",
       "Bash(wc:*)",
@@ -52,7 +55,6 @@
       "Bash(git clean:*)",
       "Bash(git push --force:*)",
       "Bash(git push -f:*)",
-      "Bash(git push:*)",
       "Bash(tofu apply:*)",
       "Bash(tofu destroy:*)",
       "Bash(terraform apply:*)",
@@ -78,6 +80,11 @@
             "type": "command",
             "command": "bash ~/.claude/hooks/pre-push-scope.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/eks-standard-support.sh",
+            "timeout": 30
           }
         ]
       }
@@ -134,7 +141,8 @@
   "autoMode": {
     "allow": [
       "$defaults",
-      "Bash(herdr agent prompt:*)"
+      "Bash(herdr agent prompt:*)",
+      "git push --force-with-lease of a feature branch (never main/master or a protected branch) after a rebase or conflict fix the user asked for, whether run directly or sent as an instruction to a herdr agent working on that branch"
     ]
   }
 }

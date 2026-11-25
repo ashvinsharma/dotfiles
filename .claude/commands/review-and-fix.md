@@ -55,13 +55,17 @@ DEPENDENCY ISSUES:
 
 After coder responds, re-run `git diff main...HEAD` and re-run the full `parallel-review` protocol with the updated diff.
 
+**Fresh reviewers every round:** spawn new reviewer agents each iteration with only the current diff and file list — never their earlier findings — so they are not anchored on the previous round. Keep the review history yourself (for the architect and the report).
+
+**Progress rule:** count the open blocking findings after each round. If a round does not lower the count (fix loop is circling, or reviewers keep raising new points), stop iterating and escalate to the architect now.
+
 **Iteration cap:**
-- Correctness + Coverage agents: max 3 iterations
-- Security + Dependency agents: max 2 iterations
+- Correctness + Coverage agents: max 5 iterations
+- Security + Dependency agents: max 3 iterations
 
 If any agent is still failing at its cap, invoke the `architect` subagent:
 ```
-ESCALATION: REJECTION_LOOP ([N] iterations)
+ESCALATION: REJECTION_LOOP | NO_PROGRESS ([N] iterations)
 DIFF: [current diff]
 AGENT: [which agent(s) failed]
 REVIEW HISTORY: [all feedback across iterations]
@@ -104,3 +108,4 @@ FINAL_STATUS: [PASS | FAIL | ESCALATE]
 2. Re-run `git diff main...HEAD` before each fix-loop iteration
 3. Collect ALL agent failures before invoking coder — one coder call per iteration, not one per agent
 4. The report must always end with `FINAL_STATUS:` — this line is parsed by callers
+5. New reviewer agents every iteration; the blocking-finding count must drop each round or you escalate

@@ -1,5 +1,5 @@
 ---
-description: Synthesize task from conversation context and run TDD loop with review and optional architect escalation
+description: Synthesize task from conversation context and run a fast TDD loop (no per-goal review), then a review → fix loop on the full branch diff until reviewers approve, with optional architect escalation
 ---
 
 Review this conversation and synthesize a structured task brief:
@@ -21,6 +21,8 @@ Once the brief is clear and any architectural concerns are resolved, run the TDD
 
 You coordinate the coder, reviewer, and architect sub-agents. You enforce a RED → GREEN → YELLOW workflow with a commit at every step, but you do not require user confirmation at each commit.
 
+**Review is deferred to the end.** Micro-goals are implemented back to back with only a cheap gate between them (build, vet, touched tests). The full specialist review runs once, on the whole branch diff, via `/review-and-fix`, which loops review → fix until the reviewers approve. Design risk is handled up front by the architect pre-check, not by per-goal reviews.
+
 ### Core Workflow
 
 1. **Parse the synthesized brief for micro-goals:**
@@ -35,15 +37,17 @@ You coordinate the coder, reviewer, and architect sub-agents. You enforce a RED 
         - Refactor (YELLOW)
     - Let coder commit each step automatically
 
-3. **After each micro-goal:**
-    - Follow the parallel review protocol defined in the `parallel-review` skill
-    - Pass the full diff of changes made in this micro-goal and the detected language(s)
-    - The protocol spawns four specialist sub-agents in parallel and produces a single `REVIEW_STATUS:` line
-    - Parse for `REVIEW_STATUS:` — same values as before: APPROVED | REJECTED | ESCALATE
-    - A protocol-emitted `REVIEW_STATUS: ESCALATE` bypasses rejection_count and immediately escalates to the architect, per the existing ESCALATE handling
-    - Handle the review status (see Review Status Handling below — unchanged)
+3. **After each micro-goal — gate only, no reviewers:**
+    - Build, vet, and run only the tests for the touched package(s) (e.g. `go build ./... && go vet ./<pkg>/... && go test ./<pkg>/... -run '<Affected>'`)
+    - Gate fails → coder fixes it within the same micro-goal before moving on
+    - Gate passes → start the next micro-goal immediately
 
-### Review Status Handling
+4. **After all micro-goals — review + fix loop:**
+    - Run `/review-and-fix` on the full branch diff (`main...HEAD`). It runs `parallel-review`, sends every finding to the coder in one pass per round, re-reviews with fresh agents, and escalates to the architect at the cap or when a round makes no progress
+    - Parse its `FINAL_STATUS:` line: `PASS` → Final Verification; `FAIL` / `ESCALATE` → stop and show the user its OUTSTANDING ISSUES
+    - Do not review per micro-goal. The Review Status Handling below applies only to an ad-hoc review the user asks for mid-way
+
+### Review Status Handling (ad-hoc reviews only)
 
 **REVIEW_STATUS: APPROVED**
 - Reset rejection_count to 0
@@ -143,10 +147,11 @@ Stop the loop and ask the user for input if:
 
 ### Final Verification
 
-After all micro-goals complete:
-1. Run the full test suite
+After `/review-and-fix` returns `FINAL_STATUS: PASS`:
+1. Run the full test suite (in the background if it is slow; don't block the report on it)
 2. Produce a brief checklist of covered behaviors
-3. Display Opus usage summary: "Session complete. Opus escalations: X out of Y micro-goals (Z%)"
+3. Include the `/review-and-fix` report (rounds per agent, any outstanding issues)
+4. Display Opus usage summary: "Session complete. Opus escalations: X out of Y micro-goals (Z%)"
 
 ### Critical Rules
 
