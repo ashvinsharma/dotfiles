@@ -183,15 +183,31 @@ class TestActions(Base):
 class TestOpen(Base):
     def test_app_open_ok(self):
         self.backend("app")
-        sent = {**HC_GET_T6Z, "first_message": {"sent": True}}
+        # real hc: a delivered launch task leaves first_message unset and the agent working/done
         self.world(**{"app|do tab.new": {"out": {"space": "sp1", "tab": "tbN", "terminal": "t9"}},
-                      "hc|get t9": {"out": sent}})
+                      "hc|get t9": {"out": {**HC_GET_T6Z, "status": {"state": "working"}}}})
         r = hb.open_claude_tab("/wt", "runner!1 · title", "mr1", ["--permission-mode", "auto", "--resume", "abc"],
                                "go", focus=False, env={"NOTES_ROOT": "/n", "NOTES_INDEX": ""}, timeout=5)
         self.assertEqual(r, {"tab": "runner!1 · title", "tab_id": "tbN", "agent": "t9", "session_id": "959c32cd"})
         params = json.loads(self.calls()[0][3])
         self.assertEqual(params, {"name": "runner!1 · title", "folder": "/wt", "focus": False, "task": "go",
                                   "argv": ["env", "NOTES_ROOT=/n", "claude", "--permission-mode", "auto", "--resume", "abc"]})
+
+    def test_app_open_ok_when_first_message_says_sent(self):
+        self.backend("app")
+        self.world(**{"app|do tab.new": {"out": {"tab": "tbN", "terminal": "t9"}},
+                      "hc|get t9": {"out": {**HC_GET_T5Y, "status": {"state": "idle"}, "first_message": {"sent": True}}}})
+        r = hb.open_claude_tab("/wt", "lbl", "mr1", [], "go", timeout=5)
+        self.assertNotIn("blocked", r)
+        self.assertNotIn("warning", r)
+
+    def test_app_open_slow_is_a_warning_not_a_blocker(self):
+        self.backend("app")
+        self.world(**{"app|do tab.new": {"out": {"tab": "tbN", "terminal": "t9"}},
+                      "hc|get t9": {"out": {**HC_GET_T5Y, "status": {"state": "idle"}}}})   # task not yet working
+        r = hb.open_claude_tab("/wt", "lbl", "mr1", [], "go", timeout=1)
+        self.assertIn("not confirmed ready", r["warning"])
+        self.assertNotIn("blocked", r)
 
     def test_app_open_without_task_waits_for_idle_and_has_no_env_wrapper(self):
         self.backend("app")

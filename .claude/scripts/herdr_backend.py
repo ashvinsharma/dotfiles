@@ -247,7 +247,9 @@ def _blocked_msg(label, how):
 
 
 def _await_app_ready(term, has_task, timeout):
-    """Poll `hc get` until the agent is usable. -> (state, session_id): state is ok | blocked | unsent | exited | slow."""
+    """Poll `hc get` until the agent is usable. -> (state, session_id): state is ok | blocked | unsent | exited | slow.
+    With a task, hc delivers it with the launch and `first_message` is only set when that FAILED ({sent:false,
+    reason}); delivery shows as the agent working (or already done). Without a task, ready means idle."""
     deadline = time.monotonic() + timeout
     sid = None
     while True:
@@ -259,12 +261,12 @@ def _await_app_ready(term, has_task, timeout):
             return "exited", sid
         if st == "blocked":
             return "blocked", sid
-        if has_task and isinstance(fm, dict):
-            if fm.get("sent"):
-                return "ok", sid
-            if fm.get("sent") is False and fm.get("reason"):
+        if has_task:
+            if isinstance(fm, dict) and fm.get("sent") is False and fm.get("reason"):
                 return "unsent", sid
-        elif not has_task and st in ("idle", "done"):
+            if (isinstance(fm, dict) and fm.get("sent")) or st in ("working", "done"):
+                return "ok", sid
+        elif st in ("idle", "done"):
             return "ok", sid
         if time.monotonic() > deadline:
             return "slow", sid
@@ -317,5 +319,5 @@ def open_claude_tab(cwd, label, name, args, prompt_text=None, focus=False, env=N
     elif state == "exited":
         raise BackendError("the agent in tab %r exited at startup: `hc read %s` shows why" % (label, term))
     elif state == "slow":
-        out["blocked"] = "agent not ready after %ds: check `hc read %s`" % (timeout, term)
+        out["warning"] = "agent not confirmed ready after %ds: check `hc read %s`" % (timeout, term)
     return out
