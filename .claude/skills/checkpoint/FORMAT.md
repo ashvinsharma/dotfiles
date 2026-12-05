@@ -46,12 +46,12 @@ Writes are locked (fcntl) and atomic (tmp + rename).
 
 Notes sharing one worktree/branch (an issue, then its MR) resolve to the branch match, then the newest. Different-kind iid collisions (MR !777 vs issue #777 from a bare number) and anything cross-project inject nothing.
 
-`wnotes stamp` records tab/session/cwd only when the calling herdr pane is inside that note's checkout; run from elsewhere it leaves them alone (`recorded_session: false`). `start` for a fork MR fetches `refs/merge-requests/<iid>/head` when the source branch isn't on origin.
+`wnotes stamp` records tab/session/cwd only when the calling herdr agent (app: `$HC_TERMINAL_ID`, TUI: `$HERDR_PANE_ID`) is inside that note's checkout; run from elsewhere it leaves them alone (`recorded_session: false`). `start` for a fork MR fetches `refs/merge-requests/<iid>/head` when the source branch isn't on origin.
 
 ## Tabs and sessions
 
-`wnotes start|resume` create a herdr tab (`herdr tab create --cwd <worktree>`) and `herdr agent start <name> --kind claude --pane <p> -- --permission-mode auto [--resume <id>]`.
-Session id for resume: live herdr agent → index `session_id` (written by `start` and `/checkpoint`, only if `session_cwd` equals the worktree) → newest transcript in `~/.claude/projects/<cwd with non-alnum → "-">/`.
+`wnotes start|resume` run `herdr-where` and open the tab with the matching Herdr front end (commands: `~/.claude/scripts/herdr-backends.md`): in the app `herdr-app do tab.new` with the folder, the name and `claude --permission-mode auto [--resume <id>]`; in the TUI `herdr tab create --cwd <worktree>` then `herdr agent start <name> --kind claude --pane <p> -- --permission-mode auto [--resume <id>]`. Outside Herdr (`none`) `start` skips the tab (exit 3) and `resume` stops.
+Session id for resume: live herdr agent (the TUI reports it; in the app it is the terminal's `claude.session` label, set by `hooks/herdr-app-session.sh`) → index `session_id` (written by `start` and `/checkpoint`, only if `session_cwd` equals the worktree) → newest transcript in `~/.claude/projects/<cwd with non-alnum → "-">/`.
 
 ## Env
 
