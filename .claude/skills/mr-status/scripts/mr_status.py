@@ -8,10 +8,12 @@ Status per MR, first rule wins:
   draft -> blocked -> conflicts -> requested-changes -> red-pipeline -> needs-reviewer
         -> waiting-on -> pipeline-running -> ready
 
-Read-only: only GET requests through `glab api`, plus `herdr agent list` / `herdr tab list` and
-`git branch --show-current`. Nothing is posted, resolved, re-requested or pushed.
-`--fixtures DIR` reads canned responses instead (same paths as the REST API, one JSON file each)
-so the logic can be tested without touching real MRs.
+Read-only: only GET requests through `glab api`, plus a tab/agent listing from whichever Herdr front end
+this runs in (`herdr-where`: app -> `herdr-app ls` + `hc get`, tui -> `herdr tab list` + `herdr agent list`;
+see ~/.claude/scripts/herdr-backends.md) and `git branch --show-current`. Nothing is posted, resolved,
+re-requested or pushed. `--fixtures DIR` reads canned responses instead (same paths as the REST API, one JSON
+file each; Herdr: herdr-app-ls.json + hc-get-<t>.json for the app, herdr-tab-list.json + herdr-agent-list.json
+for the TUI) so the logic can be tested without touching real MRs or a live Herdr.
 """
 import argparse
 import datetime as dt
@@ -59,6 +61,14 @@ def working_days_since(since, today):
     return n
 
 
+def herdr_backend():
+    """The shared app/TUI backend (~/.claude/scripts/herdr_backend.py), found relative to this file."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    sys.path.insert(0, os.path.normpath(os.path.join(here, "..", "..", "..", "scripts")))
+    import herdr_backend as hb
+    return hb
+
+
 # ------------------------------------------------------------------------------- data layer
 
 class Source:
@@ -96,32 +106,46 @@ class Source:
                 return out
             page += 1
 
-    def herdr(self, *args):
+    def _fixture(self, name):
         try:
-            if self.fixtures:
-                name = "herdr-" + "-".join(args) + ".json"
-                with open(os.path.join(self.fixtures, name)) as f:
-                    return json.load(f)
-            r = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=10)
-            return json.loads(r.stdout) if r.returncode == 0 else None
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+            with open(os.path.join(self.fixtures, name)) as f:
+                return json.load(f)
+        except (OSError, ValueError):
             return None
+
+    def herdr_view(self):
+        """(tabs, agents) normalised across the Herdr app and TUI (herdr_backend shapes). Never raises:
+        outside Herdr or on a failed lookup it returns ([], []) and records a warning."""
+        hb = herdr_backend()
+        try:
+            if self.fixtures:      # never consult the live herdr-where here
+                ls = self._fixture("herdr-app-ls.json")
+                if ls is not None:
+                    return hb.normalize_app(ls, lambda t: self._fixture(f"hc-get-{t}.json"))
+                tl, al = self._fixture("herdr-tab-list.json"), self._fixture("herdr-agent-list.json")
+                return hb.normalize_tui((tl or {}).get("result"), (al or {}).get("result"))
+            if hb.where() == "none":
+                self.warnings.append("herdr: not inside Herdr (herdr-where says none), tab column left empty")
+                return [], []
+            return hb.listing()
+        except (OSError, ValueError, hb.BackendError) as e:
+            self.warnings.append(f"herdr: {str(e)[:160]}")
+            return [], []
 
 
 # ------------------------------------------------------------------------------- herdr tab matching
 
 class Tabs:
-    """Which herdr tab handles an MR: (1) agent cwd on the MR's branch, (2) tab label with !iid, (3) notes index."""
+    """Which herdr tab (app or TUI) handles an MR: (1) agent cwd on the MR's branch, (2) tab label with !iid, (3) notes index."""
 
     def __init__(self, src, enabled=True, index_path=DEFAULT_NOTES_INDEX):
         self.agents, self.index = [], None
         if enabled:
-            tabs = (src.herdr("tab", "list") or {}).get("result", {}).get("tabs", [])
+            tabs, agents = src.herdr_view()
             labels = {t["tab_id"]: t["label"] for t in tabs}
-            self._tabs = labels
-            for a in (src.herdr("agent", "list") or {}).get("result", {}).get("agents", []):
-                cwd = a.get("foreground_cwd") or a.get("cwd") or ""
-                self.agents.append({"label": labels.get(a.get("tab_id"), a.get("name", "?")), "cwd": cwd,
+            for a in agents:
+                cwd = a["cwd"]
+                self.agents.append({"label": labels.get(a["tab_id"]) or a["name"] or "?", "cwd": cwd,
                                     "branch": a.get("branch") or self._branch(src, cwd)})
         if index_path and os.path.exists(index_path):
             try:
