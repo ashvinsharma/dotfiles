@@ -105,6 +105,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bash ~/.claude/hooks/herdr-app-session.sh",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "^(startup|resume|clear|compact|fork)$",
+        "hooks": [
+          {
+            "type": "command",
             "command": "bash ~/.claude/hooks/resume-from-notes.sh",
             "timeout": 5
           }
