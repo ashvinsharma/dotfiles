@@ -1,0 +1,21 @@
+#!/bin/sh
+# Print where this process runs: "app" (Herdr app / herdr-core), "tui" (Herdr TUI) or "none".
+# Rule: HC_TERMINAL_ID wins (HERDR_* can leak into hc terminals), then HERDR_ENV=1 (documented
+# at https://herdr.dev/tui/docs/cli-reference/#environment-variables). Each answer is confirmed
+# with a live lookup; if that fails the answer is "none". --json adds the ids.
+set -u
+
+where=none id=""
+if [ -n "${HC_TERMINAL_ID:-}" ] && command -v hc >/dev/null 2>&1 \
+   && hc get "$HC_TERMINAL_ID" >/dev/null 2>&1; then
+  where=app id=$HC_TERMINAL_ID
+elif [ "${HERDR_ENV:-}" = 1 ] && [ -n "${HERDR_PANE_ID:-}" ] && command -v herdr >/dev/null 2>&1 \
+   && herdr pane get "$HERDR_PANE_ID" >/dev/null 2>&1; then
+  where=tui id=$HERDR_PANE_ID
+fi
+
+if [ "${1:-}" = --json ]; then
+  printf '{"where":"%s","id":"%s"}\n' "$where" "$id"
+else
+  echo "$where"
+fi
