@@ -120,10 +120,11 @@ def _best_status(statuses):
 
 # ---------------------------------------------------------------- listing
 
-def _app_view():
-    """(tabs, agents) from one `herdr-app ls` plus a `hc get` per agent terminal (for the current cwd and session)."""
+def normalize_app(ls, get):
+    """(tabs, agents) from a `herdr-app ls` document; get(terminal) -> that terminal's `hc get` dict (for the current
+    cwd and session label). Pure: mr_status feeds it fixtures."""
     tabs, agents = [], []
-    for sp in _app_ls().get("spaces", []):
+    for sp in ls.get("spaces", []):
         for t in sp.get("tabs", []):
             terms = t.get("terminals", [])
             tabs.append({"tab_id": t["id"], "label": t.get("name") or "",
@@ -131,7 +132,7 @@ def _app_view():
             for x in terms:
                 if not x.get("app"):      # a plain shell: not an agent
                     continue
-                g = _hc("get", x["terminal"], "--json", check=False)
+                g = get(x["terminal"]) or {}
                 cwd = (g.get("foreground") or {}).get("cwd") or g.get("cwd") or ""
                 agents.append({"ref": x["terminal"], "id": x["terminal"], "name": x.get("name") or x["terminal"],
                                "tab_id": t["id"], "cwd": cwd, "status": x.get("status"), "app": x["app"],
@@ -139,35 +140,37 @@ def _app_view():
     return tabs, agents
 
 
-def tabs():
-    w = where()
-    if w == "app":
-        return _app_view()[0]
-    if w == "tui":
-        return [{"tab_id": t["tab_id"], "label": t.get("label", ""), "status": t.get("agent_status")}
-                for t in _tui("tab", "list", check=False).get("tabs", [])]
-    return []
+def normalize_tui(tab_list, agent_list):
+    """(tabs, agents) from the `result` objects of `herdr tab list` / `herdr agent list`."""
+    tabs = [{"tab_id": t["tab_id"], "label": t.get("label", ""), "status": t.get("agent_status")}
+            for t in (tab_list or {}).get("tabs", [])]
+    agents = [{"ref": a.get("name"), "id": a.get("pane_id"), "name": a.get("name"), "tab_id": a.get("tab_id"),
+               "cwd": a.get("foreground_cwd") or a.get("cwd") or "", "status": a.get("agent_status"),
+               "app": a.get("agent"), "session_id": (a.get("agent_session") or {}).get("value") or None,
+               "branch": a.get("branch")} for a in (agent_list or {}).get("agents", [])]
+    return tabs, agents
 
 
-def agents():
-    w = where()
-    if w == "app":
-        return _app_view()[1]
-    if w == "tui":
-        out = []
-        for a in _tui("agent", "list", check=False).get("agents", []):
-            out.append({"ref": a.get("name"), "id": a.get("pane_id"), "name": a.get("name"), "tab_id": a.get("tab_id"),
-                        "cwd": a.get("foreground_cwd") or a.get("cwd") or "", "status": a.get("agent_status"),
-                        "app": a.get("agent"), "session_id": (a.get("agent_session") or {}).get("value") or None})
-        return out
-    return []
+def _app_view():
+    return normalize_app(_app_ls(), lambda term: _hc("get", term, "--json", check=False))
+
+
+def _tui_view():
+    return normalize_tui(_tui("tab", "list", check=False), _tui("agent", "list", check=False))
 
 
 def listing():
-    """(tabs, agents) in one pass; the app path avoids listing twice."""
-    if where() == "app":
-        return _app_view()
-    return tabs(), agents()
+    """(tabs, agents) in one pass. ([], []) outside Herdr."""
+    w = where()
+    return _app_view() if w == "app" else _tui_view() if w == "tui" else ([], [])
+
+
+def tabs():
+    return listing()[0]
+
+
+def agents():
+    return listing()[1]
 
 
 def my_id():
