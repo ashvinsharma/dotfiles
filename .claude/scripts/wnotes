@@ -3,6 +3,7 @@
 
 A NOTE.md per issue/MR lives in the artifacts repo; notes-index.json maps
 ref / url / branch / worktree path -> note path (+ herdr tab, Claude session id).
+Tabs work in both Herdr front ends (app and TUI): see herdr_backend.py and herdr-backends.md.
 
   wnotes parse <url|ref>                 URL/ref -> {project, kind, iid, ref}
   wnotes add --ref R [--url --note --branch --worktree --tab --session --epic --title --alias A]
@@ -13,11 +14,12 @@ ref / url / branch / worktree path -> note path (+ herdr tab, Claude session id)
   wnotes hook                            SessionStart hook: JSON on stdin, note on stdout. Never fails.
   wnotes reindex                         rebuild the index from NOTE.md frontmatter
   wnotes stamp [--ref R] [--snapshot]    bump last_updated, record session/tab/cwd, optionally live MR state
-  wnotes start <url|ref> [opts]          worktree + NOTE.md + index + herdr tab with a Claude agent
+  wnotes start <url|ref> [opts]          worktree + NOTE.md + index + herdr tab with a Claude agent (exit 3: tab step skipped, not in Herdr)
   wnotes resume <url|ref|path> [opts]    focus or recreate the tab (claude --resume <id> when known)
   wnotes briefing <url|ref|path>         read-only: note + what changed on GitLab since the last checkpoint
 
 Env: NOTES_ROOT (default ~/workspace/ai-workflow-artifacts/workflow-artifacts), NOTES_INDEX (default $NOTES_ROOT/notes-index.json).
+Tab labels default to `<ref> · <short title>` from WNOTES_TAB_NAME (default ~/workspace/ashvins/herdr-gitlab-board/bin/tab-name); --label wins.
 Metadata for start/resume/briefing/stamp comes from `glab api`, or from a fixture with --meta FILE.
 """
 import json
@@ -467,85 +469,59 @@ def live_state(r, meta_file=None):
     return {k: v for k, v in st.items() if v is not None}, meta
 
 
-def herdr(*args, check=True):
-    out = run(["herdr", *args], check=check, timeout=90)
+_HB = None
+
+
+def hb():
+    """herdr_backend, imported on first use: `wnotes hook` runs at every session start and must stay fast."""
+    global _HB
+    if _HB is None:
+        sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # python -I does not add the script dir
+        import herdr_backend
+        _HB = herdr_backend
+    return _HB
+
+
+def tab_name(url):
+    """'<ref> · <short title>' from the herdr-gitlab-board helper; None when it is missing or fails (callers fall back)."""
+    import subprocess
+    exe = os.path.expanduser(os.environ.get("WNOTES_TAB_NAME") or "~/workspace/ashvins/herdr-gitlab-board/bin/tab-name")
+    if not url or not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+        return None
     try:
-        return json.loads(out)["result"]
-    except (ValueError, KeyError):
-        return {}
-
-
-def herdr_tabs():
-    return herdr("tab", "list", check=False).get("tabs", [])
-
-
-def herdr_agents():
-    return herdr("agent", "list", check=False).get("agents", [])
+        p = subprocess.run([exe, url], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    lines = p.stdout.strip().splitlines() if p.returncode == 0 else []
+    return (lines[0].strip() or None) if lines else None
 
 
 def find_tab(e):
-    """Live tab for an entry: by label, else by an agent whose cwd is inside the worktree."""
-    tabs, agents = herdr_tabs(), herdr_agents()
+    """Live tab for an entry: by label, else by an agent whose cwd is inside the worktree. None outside Herdr."""
+    b = hb()
+    if b.where() == "none":
+        return None
+    tabs, agents = b.listing()
     want = e.get("tab")
     tab = next((t for t in tabs if want and t["label"] == want), None)
     wt = e.get("worktree")
     ag = next((a for a in agents if tab and a["tab_id"] == tab["tab_id"]), None)
     if not ag and wt:  # by cwd: the agent's git top must BE the worktree (a main checkout owns no nested worktree)
-        ag = next((a for a in agents if in_worktree(a.get("foreground_cwd") or a.get("cwd") or "/", wt)), None)
+        ag = next((a for a in agents if in_worktree(a["cwd"] or "/", wt)), None)
     if not tab and ag:
         tab = next((t for t in tabs if t["tab_id"] == ag["tab_id"]), None)
     if not tab:
         return None
-    return {"tab_id": tab["tab_id"], "label": tab["label"], "agent": (ag or {}).get("name"),
-            "status": (ag or {}).get("agent_status") or tab.get("agent_status"),
-            "session_id": ((ag or {}).get("agent_session") or {}).get("value")}
-
-
-def settle_shell(pane):
-    """Wait for the new tab's shell prompt; answer an oh-my-zsh update prompt with n."""
-    import time
-    last, stable = None, 0
-    for _ in range(50):
-        txt = run(["herdr", "pane", "read", pane, "--lines", "10"], check=False)
-        if re.search(r"\[Y/n\]|\(Y/n\)|\[y/N\]|Would you like to (check|update)", txt):
-            run(["herdr", "pane", "send-text", pane, "n"], check=False)
-            run(["herdr", "pane", "send-keys", pane, "enter"], check=False)
-            last, stable = None, 0
-        elif txt.strip() and txt == last:
-            stable += 1
-            if stable >= 3:
-                return
-        else:
-            stable = 0
-        last = txt
-        time.sleep(0.4)
+    return {"tab_id": tab["tab_id"], "label": tab["label"], "agent": (ag or {}).get("ref"),
+            "status": (ag or {}).get("status") or tab.get("status"),
+            "session_id": (ag or {}).get("session_id")}
 
 
 def open_agent(wt, label, name, extra, prompt=None, focus=False):
-    """New herdr tab in wt with a Claude agent in auto mode. Returns tab/agent/session info."""
-    taken = {a.get("name") for a in herdr_agents()}
-    base, n = name, 1
-    while name in taken:
-        n += 1
-        name = "%s-%d" % (base, n)
-    envargs = [x for k in ("NOTES_ROOT", "NOTES_INDEX") if os.environ.get(k) for x in ("--env", "%s=%s" % (k, os.environ[k]))]
-    tab = herdr("tab", "create", "--cwd", wt, "--label", label, "--focus" if focus else "--no-focus", *envargs)
-    pane, tab_id = tab["root_pane"]["pane_id"], tab["tab"]["tab_id"]
-    settle_shell(pane)
-    try:
-        res = herdr("agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", "90000",
-                    "--", "--permission-mode", "auto", *extra)
-    except Die as ex:
-        if "agent_not_ready" in str(ex) or "blocked" in str(ex):
-            # Never auto-answer Claude's folder-trust dialog: that decision is the user's.
-            return {"tab": label, "tab_id": tab_id, "agent": name, "session_id": None,
-                    "blocked": "agent is blocked at startup (usually Claude's folder-trust dialog). Answer it in tab %r "
-                               "(herdr tab focus %s), then send the first prompt yourself." % (label, tab_id)}
-        raise
-    sid = ((res.get("agent") or {}).get("agent_session") or {}).get("value")
-    if prompt:
-        herdr("agent", "prompt", name, prompt)
-    return {"tab": label, "tab_id": tab_id, "agent": name, "session_id": sid}
+    """New herdr tab in wt with a Claude agent in auto mode (either front end). Returns tab/agent/session info;
+    'blocked' is set when the agent stopped at Claude's folder-trust dialog, which is the user's to answer."""
+    env = {k: os.environ[k] for k in ("NOTES_ROOT", "NOTES_INDEX") if os.environ.get(k)}
+    return hb().open_claude_tab(wt, label, name, ["--permission-mode", "auto", *extra], prompt, focus, env)
 
 
 def transcript_session(cwd):
@@ -716,16 +692,16 @@ def cmd_stamp(a):
         snap["checked_at"] = now()
     sess = None
     info["recorded_session"] = False
-    pane = os.environ.get("HERDR_PANE_ID")
-    if pane:
-        ag = next((x for x in herdr_agents() if x.get("pane_id") == pane), None)
+    me = hb().my_id()    # TUI: $HERDR_PANE_ID, app: $HC_TERMINAL_ID; None outside Herdr
+    if me:
+        tabs, agents = hb().listing()
+        ag = next((x for x in agents if x["id"] == me), None)
         if ag:
-            acwd = ag.get("foreground_cwd") or ag.get("cwd") or "/"
+            acwd = ag["cwd"] or "/"
             owner = resolve_cwd(acwd)[0]
             if owner and owner["ref"] == e["ref"]:
-                tab = next((t for t in herdr_tabs() if t["tab_id"] == ag["tab_id"]), {})
-                sess = {"session_id": (ag.get("agent_session") or {}).get("value"), "tab": tab.get("label"),
-                        "session_cwd": acwd}
+                tab = next((t for t in tabs if t["tab_id"] == ag["tab_id"]), {})
+                sess = {"session_id": ag["session_id"], "tab": tab.get("label"), "session_cwd": acwd}
                 info["recorded_session"] = True
             else:  # checkpointing someone else's note from here: don't make this pane the note's tab/session
                 info["session_note"] = "calling pane is in %s, not in %s's worktree: tab/session left unchanged" % (tilde(acwd), e["ref"])
@@ -846,8 +822,9 @@ def cmd_start(a):
     note = note_rel if os.path.isabs(note_rel) else os.path.join(ROOT, note_rel)
     short = r["project"].split("/")[-1]
     short = short[7:] if short.startswith("gitlab-") else short
-    label = o.label or (existing or {}).get("tab") or "%s%s%d" % (short, "!" if r["kind"] == "mr" else "#", r["iid"])
     url = meta.get("web_url") or ""
+    label = (o.label or (None if o.no_agent else tab_name(url)) or (existing or {}).get("tab")
+             or "%s%s%d" % (short, "!" if r["kind"] == "mr" else "#", r["iid"]))
     aliases = sorted(set(meta.get("closes") or []))
     plan = ["worktree  %s  (%s, branch %s)" % (tilde(wt), "create" if created else "reuse", branch),
             "note      %s  (%s)" % (tilde(note), "keep" if os.path.exists(note) else "scaffold"),
@@ -876,25 +853,33 @@ def cmd_start(a):
             e["aliases"] = sorted(set(e.get("aliases") or []) | set(aliases))
         return e
     update_index(fn)
-    tabinfo = None
+    tabinfo, rc, no_tab = None, 0, None
     if not o.no_agent:
-        live = find_tab({"tab": label, "worktree": wt})
-        if live:
-            run(["herdr", "tab", "focus", live["tab_id"]], check=False) if o.focus else None
-            tabinfo = {"tab": live["label"], "agent": live["agent"], "session_id": live["session_id"], "reused": True}
+        if hb().where() == "none":   # worktree, note and index are done; only the tab is not
+            no_tab, rc = "tab not opened: not inside Herdr (herdr-where says none); run `wnotes resume %s` from a Herdr terminal" % r["ref"], 3
         else:
-            tabinfo = open_agent(wt, label, "%s%d" % ("mr" if r["kind"] == "mr" else "issue", r["iid"]), [], o.prompt, o.focus)
-        update_index(lambda idx: next(x for x in idx["entries"] if x["ref"] == r["ref"]).update(
-            {k: v for k, v in {"tab": tabinfo["tab"], "session_id": tabinfo.get("session_id"), "session_cwd": wt}.items() if v}))
+            live = find_tab({"tab": label, "worktree": wt})
+            if live:
+                if o.focus:
+                    hb().focus_tab(live["tab_id"], live["agent"])
+                tabinfo = {"tab": live["label"], "agent": live["agent"], "session_id": live["session_id"], "reused": True}
+            else:
+                tabinfo = open_agent(wt, label, "%s%d" % ("mr" if r["kind"] == "mr" else "issue", r["iid"]), [], o.prompt, o.focus)
+            update_index(lambda idx: next(x for x in idx["entries"] if x["ref"] == r["ref"]).update(
+                {k: v for k, v in {"tab": tabinfo["tab"], "session_id": tabinfo.get("session_id"), "session_cwd": wt}.items() if v}))
     print("\n".join(["STARTED %s — %s" % (r["ref"], title)] + ["  " + l for l in plan]))
+    if no_tab:
+        print("  ! " + no_tab)
     if tabinfo:
         print("  agent     %s (session %s)%s" % (tabinfo.get("agent"), tabinfo.get("session_id") or "?", " — tab already existed" if tabinfo.get("reused") else ""))
-        if tabinfo.get("blocked"):
-            print("  ! " + tabinfo["blocked"])
+        for k in ("blocked", "warning"):
+            if tabinfo.get(k):
+                print("  ! " + tabinfo[k])
     if r["kind"] == "issue":
         print("\nNot run (that would change the issue on GitLab) — yours to apply:\n"
               "  glab issue update %d --repo %s --assignee \"$(glab api user | jq -r .username)\"\n"
               "  # set the work-item status to \"In progress\" in the issue sidebar" % (r["iid"], r["project"]))
+    return rc
 
 
 def git_summary(wt):
@@ -931,7 +916,9 @@ def cmd_briefing(a):
     print("note: %s · last checkpoint: %s · status: %s" % (tilde(path), fm.get("last_updated", "?"), fm.get("status", "?")))
     print("worktree: %s · %s" % (tilde(e.get("worktree") or "-"), git_summary(e.get("worktree"))))
     live = find_tab(e) if os.environ.get("WNOTES_NO_HERDR") != "1" else None
-    print("tab: %s" % ("%s (%s)" % (live["label"], live["status"]) if live else "none running"))
+    unknown = os.environ.get("WNOTES_NO_HERDR") == "1" or hb().where() == "none"
+    print("tab: %s" % ("%s (%s)" % (live["label"], live["status"]) if live
+                       else "unknown (not inside Herdr)" if unknown else "none running"))
     print("\n### Changed since last checkpoint")
     try:
         new, _ = live_state(parse_ref(e["ref"]), o.meta)
@@ -955,21 +942,24 @@ def cmd_resume(a):
     p.add_argument("--briefing", action="store_true", help="read-only: same as `wnotes briefing`")
     p.add_argument("--meta")
     p.add_argument("--prompt", help="prompt for an existing idle tab, or the first prompt of a recreated one")
+    p.add_argument("--label", help="name of a recreated tab (default: '<ref> · <short title>', else the indexed label)")
     p.add_argument("--focus", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     o = p.parse_args(a)
     if o.briefing:
-        return cmd_briefing([x for x in [o.target, "--meta", o.meta] if x])
+        return cmd_briefing(([o.target] if o.target else []) + (["--meta", o.meta] if o.meta else []))
     e = need_entry(o.target)
     wt = e.get("worktree")
+    if not o.dry_run:
+        hb().need()   # not inside Herdr: say so and stop, the tab is the whole point of resume
     live = find_tab(e)
     if live:
         print("TAB EXISTS %s (%s)%s" % (live["label"], live["status"], " — agent %s" % live["agent"] if live["agent"] else ""))
         if o.dry_run:
             return
-        run(["herdr", "tab", "focus", live["tab_id"]], check=False)
+        hb().focus_tab(live["tab_id"], live["agent"])
         if o.prompt and live["agent"] and live["status"] in ("idle", "done"):
-            herdr("agent", "prompt", live["agent"], o.prompt)
+            hb().prompt(live["agent"], o.prompt)
             print("prompted %s" % live["agent"])
         elif o.prompt:
             print("agent is %s — not prompting; focused the tab" % live["status"])
@@ -981,7 +971,7 @@ def cmd_resume(a):
     if not sid:
         sid, src = transcript_session(wt), "newest transcript"
     first = o.prompt if o.prompt else (None if sid else "Read the note injected at session start (%s) and continue from \"Where I left off\"." % tilde(note_abs(e)))
-    label = e.get("tab") or e["ref"].split("/")[-1]
+    label = o.label or tab_name(e.get("url")) or e.get("tab") or e["ref"].split("/")[-1]
     agent_name = "%s%d" % ("mr" if e.get("kind") == "mr" else "issue", e["iid"])
     extra = ["--resume", sid] if sid else []
     print("RESUME %s: %s" % (e["ref"], ("claude --resume %s (%s)" % (sid, src)) if sid else "fresh claude session (no session id known)"))
@@ -992,8 +982,9 @@ def cmd_resume(a):
     update_index(lambda idx: next(x for x in idx["entries"] if x["ref"] == e["ref"]).update(
         {k: v for k, v in {"tab": info["tab"], "session_id": info.get("session_id"), "session_cwd": wt}.items() if v}))
     print("  agent %s (session %s)" % (info["agent"], info.get("session_id") or "?"))
-    if info.get("blocked"):
-        print("  ! " + info["blocked"])
+    for k in ("blocked", "warning"):
+        if info.get(k):
+            print("  ! " + info[k])
 
 
 COMMANDS = {"parse": cmd_parse, "add": cmd_add, "rm": cmd_rm, "lookup": cmd_lookup, "ls": cmd_ls, "resolve": cmd_resolve,
@@ -1006,11 +997,15 @@ def main(argv):
         sys.stderr.write(__doc__)
         return 0 if len(argv) > 1 and argv[1] in ("-h", "--help", "help") else 2
     try:
-        COMMANDS[argv[1]](argv[2:])
+        return COMMANDS[argv[1]](argv[2:]) or 0
     except Die as ex:
         sys.stderr.write("wnotes: %s\n" % ex)
         return 1
-    return 0
+    except Exception as ex:
+        if _HB is not None and isinstance(ex, _HB.BackendError):
+            sys.stderr.write("wnotes: %s\n" % ex)
+            return 1
+        raise
 
 
 if __name__ == "__main__":
