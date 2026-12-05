@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Fixture tests for the /cleanup scripts. Touches nothing real: every repo, transcript, note and
-# GitLab response is a throwaway fixture. glab/herdr are replaced via GLAB_CMD / HERDR_CMD.
+# GitLab response is a throwaway fixture. glab/herdr are replaced via GLAB_CMD / HERDR_CMD / HERDR_APP_CMD,
+# and HERDR_WHERE pins the Herdr front end (app | tui | none).
 # Each run writes into a fresh directory under $WF_TEST_ROOT and leaves it there (never deleted).
 #
 #   bash ~/.claude/skills/cleanup/tests/run-tests.sh
@@ -288,12 +289,12 @@ if command -v shellcheck >/dev/null 2>&1; then
 fi
 if [[ -d "$W/merged-clean" && -f "$W/merged-dirty/wip.txt" ]]; then ok "audit changed nothing on disk"; else bad "audit changed nothing on disk"; fi
 
-# --tabs
+# --tabs: TUI backend (HERDR_WHERE pins it, so the result does not depend on where the tests run)
 cat >"$FX/fake-herdr.sh" <<'EOF'
 #!/usr/bin/env bash
-echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"runner!101"},{"tab_id":"w1:t2","label":"unrelated"},{"tab_id":"w1:t3","label":"suspendable-ttl-docker-sweep"},{"tab_id":"w1:t4","label":"suspendable-ttl-docker"},{"tab_id":"w1:t5","label":"runner!1010"},{"tab_id":"w1:t6","label":"runner!102"},{"tab_id":"w1:t7","label":"runner!109"}]}}'
+echo '{"result":{"tabs":[{"tab_id":"w1:t1","label":"runner!101"},{"tab_id":"w1:t2","label":"unrelated"},{"tab_id":"w1:t3","label":"suspendable-ttl-docker-sweep"},{"tab_id":"w1:t4","label":"suspendable-ttl-docker"},{"tab_id":"w1:t5","label":"runner!1010"},{"tab_id":"w1:t6","label":"runner!102"},{"tab_id":"w1:t7","label":"runner!109"},{"tab_id":"w1:t8","label":"runner!101 · Short MR title"},{"tab_id":"w1:t9","label":"runner!1010 · Other title"},{"tab_id":"w1:t10","label":"runner!109 · Open MR title"}]}}'
 EOF
-out="$(HERDR_CMD="bash $FX/fake-herdr.sh" bash "$BIN/worktree-audit" --repo "$REPO" --tabs)"
+out="$(HERDR_WHERE=tui HERDR_CMD="bash $FX/fake-herdr.sh" bash "$BIN/worktree-audit" --repo "$REPO" --tabs)"
 has "$out" "herdr tab close w1:t1" "tab of a finished MR proposed for closing"
 hasnt "$out" "w1:t2" "unrelated tab left alone"
 has "$out" "herdr tab close w1:t4" "tab named exactly like a finished worktree is proposed"
@@ -301,6 +302,45 @@ hasnt "$out" "w1:t3" "tab of the ACTIVE stacked sibling (suspendable-ttl-docker-
 hasnt "$out" "w1:t5" "runner!1010 does not match !101 (anchored)"
 hasnt "$out" "w1:t6" "tab of a finished-but-dirty worktree (!102) is not proposed"
 hasnt "$out" "w1:t7" "tab of an open MR (!109) is not proposed"
+has "$out" "herdr tab close w1:t8" "new-style label 'runner!101 · title' matches !101"
+hasnt "$out" "w1:t9" "new-style 'runner!1010 · title' does not match !101"
+hasnt "$out" "w1:t10" "new-style tab of an open MR (!109) is not proposed"
+hasnt "$out" "herdr-app" "TUI backend proposes no app commands"
+
+# --tabs: app backend (herdr-app ls)
+cat >"$FX/fake-herdr-app.sh" <<'EOF'
+#!/usr/bin/env bash
+[[ "${1:-}" == ls ]] || { echo "fake-herdr-app: only ls" >&2; exit 2; }
+echo '{"spaces":[{"id":"sp1","name":"~","tabs":[{"id":"tbA","name":"runner!101 · Short MR title","terminals":[]},{"id":"tbB","name":"runner!1010 · Other title","terminals":[]},{"id":"tbC","name":"unrelated","terminals":[]},{"id":"tbD","name":"runner!102 · dirty one","terminals":[]},{"id":"tbE","name":"suspendable-ttl-docker","terminals":[]},{"id":"tbF","name":"suspendable-ttl-docker-sweep","terminals":[]},{"id":"tbG","name":"runner!109 · Open MR title","terminals":[]},{"id":"tbH","name":"runner!101","terminals":[]}]}]}'
+EOF
+out="$(HERDR_WHERE=app HERDR_APP_CMD="bash $FX/fake-herdr-app.sh" HERDR_CMD="bash -c 'echo UNEXPECTED >&2; exit 9'" bash "$BIN/worktree-audit" --repo "$REPO" --tabs --script "$FX/proposed-tabs.sh" 2>&1)"
+has "$out" "herdr-app do tab.close '{\"id\":\"tbA\",\"confirmed\":true}'" "app: new-style label of a finished MR proposed, as a confirmed tab.close"
+has "$out" "herdr-app do tab.close '{\"id\":\"tbH\",\"confirmed\":true}'" "app: bare 'runner!101' label proposed"
+has "$out" "herdr-app do tab.close '{\"id\":\"tbE\",\"confirmed\":true}'" "app: tab named exactly like a finished worktree is proposed"
+hasnt "$out" "tbB" "app: runner!1010 does not match !101"
+hasnt "$out" "tbC" "app: unrelated tab left alone"
+hasnt "$out" "tbD" "app: tab of a finished-but-dirty worktree is not proposed"
+hasnt "$out" "tbF" "app: tab of the ACTIVE stacked sibling is not proposed"
+hasnt "$out" "tbG" "app: tab of an open MR is not proposed"
+hasnt "$out" "herdr tab close" "app backend proposes no TUI commands"
+hasnt "$out" "UNEXPECTED" "app backend never calls the TUI herdr"
+s="$(cat "$FX/proposed-tabs.sh")"
+has "$s" "# herdr-app do tab.close '{\"id\":\"tbA\",\"confirmed\":true}'" "app close lines land in the script, commented out"
+bash -n "$FX/proposed-tabs.sh" && ok "script with app tab lines parses (bash -n)" || bad "script with app tab lines parses"
+
+# --tabs: not inside Herdr -> no guess, a visible note, and nothing is listed
+out="$(HERDR_WHERE=none HERDR_CMD="bash $FX/fake-herdr.sh" HERDR_APP_CMD="bash $FX/fake-herdr-app.sh" bash "$BIN/worktree-audit" --repo "$REPO" --tabs)"
+has "$out" "herdr tabs: skipped — not inside Herdr" "none: tab step skipped with a note"
+hasnt "$out" "tab close" "none: no tab is proposed"
+hasnt "$out" "tab.close" "none: no app tab is proposed"
+out="$(HERDR_WHERE=none bash "$BIN/worktree-audit" --repo "$REPO")"
+hasnt "$out" "herdr tabs" "without --tabs the tab section never appears"
+
+# --tabs: backend detected through herdr-where on PATH (no HERDR_WHERE seam)
+mkdir -p "$FX/bin"
+printf '#!/bin/sh\necho app\n' >"$FX/bin/herdr-where"; chmod +x "$FX/bin/herdr-where"
+out="$(env -u HERDR_WHERE PATH="$FX/bin:$PATH" HERDR_APP_CMD="bash $FX/fake-herdr-app.sh" bash "$BIN/worktree-audit" --repo "$REPO" --tabs)"
+has "$out" "herdr-app do tab.close '{\"id\":\"tbA\",\"confirmed\":true}'" "backend taken from herdr-where on PATH"
 
 # =================================================================================================
 echo "== layout-audit"

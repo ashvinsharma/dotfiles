@@ -9,7 +9,7 @@ allowed-tools: Bash(bash ~/.claude/skills/cleanup/bin/cleanup-mrs:*), Bash(bash 
 
 `$B` = `bash ~/.claude/skills/cleanup/bin` — type it out in full (no shell variable; no `+x` needed).
 The scripts are GET-only by construction (`glab api` without `-X`). Nothing here commits, pushes or posts to GitLab.
-Writers (`cleanup-note status`, `cleanup-state confirm`, `wnotes add`, `bash <proposed>.sh`, `herdr tab close`) are deliberately **not** pre-approved: each prompts, and each needs the user's ok first.
+Writers (`cleanup-note status`, `cleanup-state confirm`, `wnotes add`, `bash <proposed>.sh`, closing a herdr tab) are deliberately **not** pre-approved: each prompts, and each needs the user's ok first.
 
 | Arg | Does |
 |---|---|
@@ -94,7 +94,7 @@ bash ~/.claude/skills/cleanup/bin/worktree-audit --tabs --script <scratchpad>/wo
 
 Show the table and the **⚠ Needs your attention** list verbatim (dirty / local-only / heuristic / in-artifacts are never removed).
 With ok, `bash <scratchpad>/worktrees.sh` (only `git worktree remove` without `--force`, and `git worktree prune`).
-Tabs: `herdr tab close <id>` only for the ones the audit listed, and only after ok. The audit matches tabs by exact label (`<worktree dir>` or `…!<iid>`) and never lists a tab that also belongs to an active, dirty or unresolved worktree.
+Tabs: close only the ones the audit listed, and only after ok. The audit runs `herdr-where` and prints the matching close command (app: `herdr-app do tab.close …`, TUI: `herdr tab close <id>`; table: `~/.claude/scripts/herdr-backends.md`) — run that line as printed. Outside Herdr (`none`) it skips the tab step with a note. It matches tabs by exact label (`<worktree dir>`) or a label naming `!<iid>` (`runner!101` and `runner!101 · Short title`, not `runner!1010`) and never lists a tab that also belongs to an active, dirty or unresolved worktree.
 
 ## 7 · Confirm
 

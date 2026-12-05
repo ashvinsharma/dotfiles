@@ -8,7 +8,7 @@
 #   --root    a directory searched (depth ≤4) for main checkouts (repeatable;
 #             default: $WORKSPACE_ROOT/gitlab-org)
 #   --script  write the proposed commands to <out.sh> (written without +x — read it, then `bash out.sh`)
-#   --tabs    also list herdr tabs whose label names a finished MR/worktree
+#   --tabs    also list herdr tabs whose label names a finished MR/worktree (Herdr app or TUI, per `herdr-where`)
 #
 # NEVER removes, prunes, fetches or modifies anything. Repos are de-duplicated by git common dir,
 # so sibling worktrees (`taskscaler-replace`, …) are listed once, under their parent repo, wherever
@@ -25,9 +25,11 @@
 # Env: WORKSPACE_ROOT (default ~/workspace), ARTIFACTS_ROOT (default ~/workspace/ai-workflow-artifacts)
 set -euo pipefail
 
-# Test seam: GLAB_CMD / HERDR_CMD override the binaries (e.g. "bash /path/fake-glab.sh").
+# Test seam: GLAB_CMD / HERDR_CMD / HERDR_APP_CMD override the binaries (e.g. "bash /path/fake-glab.sh").
+# HERDR_WHERE=app|tui|none skips `herdr-where`. See ~/.claude/scripts/herdr-backends.md for the two backends.
 read -r -a GLAB <<<"${GLAB_CMD:-glab}"
 read -r -a HERDR <<<"${HERDR_CMD:-herdr}"
+read -r -a HERDR_APP <<<"${HERDR_APP_CMD:-herdr-app}"
 
 WORKSPACE="${WORKSPACE_ROOT:-$HOME/workspace}"
 ARTIFACTS="${ARTIFACTS_ROOT:-$HOME/workspace/ai-workflow-artifacts}"
@@ -220,21 +222,52 @@ if (( n_review > 0 )); then
   printf '%s' "$REVIEW" | awk -F'\t' '{printf "- `%s` — %s\n", $2, $3}' | sed "s#$HOME#~#"
 fi
 
-# A tab is tied to a worktree only by an exact label==basename or a label ending in "!<iid>".
-# No substring matching: `suspendable-ttl-docker` must not claim the tab of `suspendable-ttl-docker-sweep`.
+# A tab is tied to a worktree only by an exact label==basename or a label naming "!<iid>" as a whole number
+# (`runner!101`, `runner!101 · Short title`; not `runner!1010`). No substring matching:
+# `suspendable-ttl-docker` must not claim the tab of `suspendable-ttl-docker-sweep`.
 tab_matches() {   # label iid basename
   local label="$1" iid="$2" base="$3" re
   [[ "$label" == "$base" ]] && return 0
-  if [[ "$iid" =~ ^[0-9]+$ ]]; then re="(^|[^0-9])!${iid}\$"; [[ "$label" =~ $re ]] && return 0; fi
+  if [[ "$iid" =~ ^[0-9]+$ ]]; then re="(^|[^0-9])!${iid}([^0-9]|\$)"; [[ "$label" =~ $re ]] && return 0; fi
   return 1
 }
 
+# Which Herdr front end this runs in: app | tui | none.
+herdr_backend() {
+  case "${HERDR_WHERE:-}" in app|tui|none) echo "$HERDR_WHERE"; return ;; esac
+  local w
+  w="$(command -v herdr-where || true)"
+  [[ -n "$w" ]] || w="$(dirname "$0")/../../../scripts/herdr-where"
+  [[ -x "$w" ]] && "$w" 2>/dev/null || echo none
+}
+
+# "<tab id><TAB><label>" per tab of the given backend.
+herdr_tabs() {
+  case "$1" in
+    tui) "${HERDR[@]}" tab list 2>/dev/null | jq -r '.result.tabs[]? | [.tab_id, (.label // "")] | @tsv' 2>/dev/null || true ;;
+    app) "${HERDR_APP[@]}" ls 2>/dev/null | jq -r '.spaces[]?.tabs[]? | [.id, (.name // "")] | @tsv' 2>/dev/null || true ;;
+  esac
+}
+
+# The command that closes a tab. The app asks in a dialog unless confirmed; these lines are only run after
+# the user's ok, so they carry confirmed:true.
+herdr_close_cmd() {   # backend tab-id
+  case "$1" in
+    tui) printf 'herdr tab close %s' "$2" ;;
+    app) printf "herdr-app do tab.close '{\"id\":\"%s\",\"confirmed\":true}'" "$2" ;;
+  esac
+}
+
 tabs_block=""
-if (( want_tabs )) && command -v "${HERDR[0]}" >/dev/null 2>&1 && (( ${#finished[@]} > 0 )); then
-  tabs_json="$("${HERDR[@]}" tab list 2>/dev/null | jq -c '.result.tabs[]? | {id: .tab_id, label}' 2>/dev/null || true)"
-  while IFS= read -r t; do
-    [[ -n "$t" ]] || continue
-    lbl="$(jq -r .label <<<"$t")"; tid="$(jq -r .id <<<"$t")"
+tabs_backend=""
+(( want_tabs )) && (( ${#finished[@]} > 0 )) && tabs_backend="$(herdr_backend)"
+if [[ "$tabs_backend" == none ]]; then
+  echo
+  echo "## herdr tabs: skipped — not inside Herdr (herdr-where says none), so no tab list is available"
+elif [[ -n "$tabs_backend" ]]; then
+  tabs_tsv="$(herdr_tabs "$tabs_backend")"
+  while IFS=$'\t' read -r tid lbl; do
+    [[ -n "$tid" ]] || continue
     hit=""
     for f in "${finished[@]}"; do
       if tab_matches "$lbl" "${f%%|*}" "${f#*|}"; then hit="${f%%|*}"; break; fi
@@ -244,8 +277,8 @@ if (( want_tabs )) && command -v "${HERDR[0]}" >/dev/null 2>&1 && (( ${#finished
     for f in ${protect[@]+"${protect[@]}"}; do
       if tab_matches "$lbl" "${f%%|*}" "${f#*|}"; then guarded=1; break; fi
     done
-    (( guarded )) || tabs_block+="herdr tab close $tid   # $lbl (MR !$hit finished)"$'\n'
-  done <<<"$tabs_json"
+    (( guarded )) || tabs_block+="$(herdr_close_cmd "$tabs_backend" "$tid")   # $lbl (MR !$hit finished)"$'\n'
+  done <<<"$tabs_tsv"
   echo
   echo "## herdr tabs of finished MRs (close only after you confirm; tabs of active/dirty/unmatched worktrees are never listed)"
   printf '%s' "${tabs_block:-none}"; echo
