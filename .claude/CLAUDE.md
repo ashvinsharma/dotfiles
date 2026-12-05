@@ -83,11 +83,27 @@ Delegate long-running operations (reviews, implementations, CI babysitting) to a
 
 ## herdr tabs and delegated agents
 
-- After spawning a tab or sending a prompt, confirm the agent status went to `working`. If the prompt is still sitting in the input, send Enter.
+Run `herdr-where` first. `app` = the Herdr app: use `hc` (talk to terminals) and `herdr-app` (change what I see). `tui` = the Herdr TUI: use `herdr`. `none` = not inside Herdr: say so, never guess. Full table and flags: `~/.claude/scripts/herdr-backends.md`.
+
+| When you need to | `app` | `tui` |
+|---|---|---|
+| open a tab for an MR/issue (preferred) | `wnotes start` / `wnotes resume` (they branch on `herdr-where` themselves) | same |
+| open any other agent tab | `herdr-app do tab.new '{"name":…,"folder":…,"argv":[…],"task":…,"focus":false}'` | `herdr tab create`, then `herdr agent start` |
+| see who is running and their status | `hc ls` (`hc get <t>` for the current folder) | `herdr agent list` |
+| read a pane | `hc read <t>` | `herdr agent read <id>` |
+| send a prompt | `hc send <t> "<text>"` | `herdr agent prompt <id> "<text>"` |
+| press a key (Enter, answer a dialog) | `hc keys <t> enter` | `herdr agent send-keys <id> enter` |
+| wait for an agent to finish | `hc wait <t>` (one wait per tool call; never sleep or poll) | Monitor on `herdr agent list` |
+| show a tab to me | `herdr-app do agent.focus '{"terminal":"<t>"}'` | `herdr tab focus <id>` |
+| close a tab | `herdr-app do tab.close '{"id":"<tab id>","confirmed":true}'` | `herdr tab close <id>` |
+
+`<t>` is a terminal address like `t7` (`$HC_TERMINAL_ID` is mine); `<id>` is an agent name or pane id (`$HERDR_PANE_ID` is mine). Tab ids: `herdr-app ls` (app), `herdr tab list` (tui).
+
+- After spawning a tab or sending a prompt, confirm the agent status went to `working` (`hc get <t>` / `herdr agent get <id>`). If the prompt is still sitting in the input, send Enter.
 - Long briefs (> ~500 chars): write them to a file in the worktree and send a short prompt like "Read <file> and follow it". Long inline prompts get truncated.
-- Babysit with a Monitor on `herdr agent list` status changes. On `idle`/`done`/`blocked`, read the pane right away. Answer from the original brief if you can; otherwise surface it to the user immediately.
+- Babysit by watching status changes (`hc wait <t>` or `hc wait --children any` in the app, a Monitor on `herdr agent list` in the TUI). On `idle`/`done`/`blocked`, read the pane right away. Answer from the original brief if you can; otherwise surface it to the user immediately.
 - Don't open extra panes or tabs unless asked. Close a tab once its work is merged or abandoned.
-- When I say to close this session's tab, close it yourself (`herdr tab close <id>`, after `/checkpoint` if asked). Never answer that you can't.
+- When I say to close this session's tab, close it yourself with the close command above, after `/checkpoint` if asked. Find the tab id of mine from `herdr-app ls` (the tab whose terminals include `$HC_TERMINAL_ID`) or `herdr agent list` (the agent whose `pane_id` is `$HERDR_PANE_ID`). Never answer that you can't.
 - When briefing a fix for a review thread, scope it to the reviewer's ask: a comment nit gets a comment fix. Any behaviour change (even fixing a pre-existing bug the reviewer only mentioned) comes to me first.
 
 ## Autonomy
