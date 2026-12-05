@@ -19,11 +19,12 @@ Use `--briefing` when the user asks "what changed", "where was I", or wants cont
 | State | Result |
 |---|---|
 | tab exists (label from the index, or an agent whose cwd is inside the worktree) | focus it; with `--prompt` and the agent idle/done, send the prompt; if it is working, only focus |
-| tab gone, worktree exists | new tab in the worktree, `claude --permission-mode auto --resume <session-id>` |
+| tab gone, worktree exists | new tab in the worktree (named `<ref> · <short title>`, `--label` overrides), `claude --permission-mode auto --resume <session-id>` |
 | no session id known | fresh session whose first prompt says to read the injected note and continue from "Where I left off" |
 | worktree gone | stops: `wnotes start <url>` recreates it |
+| not inside Herdr (`herdr-where` says `none`) | stops with a message and touches nothing; `--briefing` still works and shows `tab: unknown` |
 
-Session id: live herdr agent → index (set by `/checkpoint`, valid only if its cwd is the worktree) → newest transcript for that cwd. The resumed session's SessionStart hook re-injects the note.
+Tabs work in both Herdr front ends: `wnotes` runs `herdr-where` and uses the matching commands (`~/.claude/scripts/herdr-backends.md`). Session id: live herdr agent (the TUI reports it; in the app it is the terminal's `claude.session` label, set by `hooks/herdr-app-session.sh` once registered) → index (set by `/checkpoint`, valid only if its cwd is the worktree) → newest transcript for that cwd. The resumed session's SessionStart hook re-injects the note.
 
 ## `--briefing` output
 
