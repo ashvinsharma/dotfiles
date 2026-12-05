@@ -18,7 +18,7 @@ What it does (all deterministic, no model work):
 | issue | `<repo>/.claude/worktrees/<iid>-<slug>` | new `issue-<iid>-<slug>` off `origin/HEAD` |
 | MR | `.claude/worktrees/<source-branch, / → ->` (or the worktree already holding the branch) | the MR's source branch |
 
-Then: scaffold `NOTE.md` if absent (never overwritten) → add/update the index entry → herdr tab (label `runner!7643` / `runner#39603`) with `claude --permission-mode auto` (answers an oh-my-zsh update prompt with `n`). The SessionStart hook injects the note into the new agent.
+Then: scaffold `NOTE.md` if absent (never overwritten) → add/update the index entry → herdr tab with `claude --permission-mode auto`. `wnotes` runs `herdr-where` and uses the matching Herdr front end (app or TUI; commands in `~/.claude/scripts/herdr-backends.md`), so don't type `herdr …` yourself. The tab is named `<ref> · <short title>` (e.g. `runner!7643 · Fix cache key`; `--label` overrides). The SessionStart hook injects the note into the new agent.
 
 Metadata comes from `glab api`; the repo is `~/workspace/<project path>` unless `--repo-dir` says otherwise.
 
@@ -42,5 +42,6 @@ Metadata comes from `glab api`; the repo is `~/workspace/<project path>` unless 
 - `… has origin X, expected Y` → wrong checkout; fix `--repo-dir` (`--force-repo` only if the remote is a fork).
 - Fork/community MR (`source_project_id` ≠ `target_project_id`, or the branch isn't on origin): the branch is fetched from `refs/merge-requests/<iid>/head` — a snapshot with no push target.
 - A brand-new directory makes Claude show its folder-trust dialog: `start` reports "blocked", keeps note+index, and never answers it for you — answer it in the tab.
+- Not inside Herdr (`herdr-where` says `none`): worktree, note and index are still created, the tab is skipped with a warning and the exit code is 3. Run `wnotes resume <ref>` from a Herdr terminal to open it.
 - Re-running is safe: worktree and note are reused, an existing tab is reused.
 - Epics have no NOTE.md (`<org>/workitem-<iid>/DECISIONS.md` only).
