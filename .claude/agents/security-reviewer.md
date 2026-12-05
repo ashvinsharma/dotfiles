@@ -60,6 +60,12 @@ For every new HTTP handler, RPC endpoint, CLI subcommand, message consumer, or e
 
 For each interface, document which STRIDE threats are mitigated, which are accepted (with rationale), and which are unmitigated (these become findings).
 
+**Isolation boundaries: check both directions.** When the diff decides which side of a trust boundary a caller lands on (protected vs unprotected volume/cache/secret, tenant A vs B, privileged vs unprivileged mount), ask two questions, not one:
+1. *Push-off:* can a privileged caller be routed to the shared/unprivileged side? (leaks protection away)
+2. *Pull-in:* can an unprivileged caller be routed onto the privileged side? Write access into the protected side is the poisoning path; "it points at the protected resource, not away from it" is **not** a mitigation.
+
+The gate must be a server-controlled fact (e.g. ref protection from the server), never user-controlled text (cache key names, labels, branch names, env vars). User input may only *lower* a caller's privilege, never raise it. "This predates the MR" does not clear a finding when the diff rewrites the same decision line, and a test that pins the behaviour as expected is not evidence it is safe. (Learned from gitlab-runner!7960: a literal `key: x-protected` on an unprotected branch mounted the protected Docker cache volume; an earlier review dismissed it with the "points at, not away" reasoning.)
+
 If no new interfaces exist in the diff, state "No new interfaces detected" and skip this check.
 
 ### 4. Git History Secrets Scan
