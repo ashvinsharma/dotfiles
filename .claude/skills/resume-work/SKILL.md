@@ -24,7 +24,7 @@ Use `--briefing` when the user asks "what changed", "where was I", or wants cont
 | worktree gone | stops: `wnotes start <url>` recreates it |
 | not inside Herdr (`herdr-where` says `none`) | stops with a message and touches nothing; `--briefing` still works and shows `tab: unknown` |
 
-Tabs work in both Herdr front ends: `wnotes` runs `herdr-where` and uses the matching commands (`~/.claude/scripts/herdr-backends.md`). Session id: live herdr agent (the TUI reports it; in the app it is the terminal's `claude.session` label, set by `hooks/herdr-app-session.sh` once registered) → index (set by `/checkpoint`, valid only if its cwd is the worktree) → newest transcript for that cwd. The resumed session's SessionStart hook re-injects the note.
+Tabs work in both Herdr front ends: `wnotes` runs `herdr-where` and uses the matching commands (`~/.claude/scripts/herdr-backends.md`). Session id: live herdr agent (the TUI reports it; in the app it is the terminal's `claude.session` label, set by `hooks/herdr-app-session.sh`, a SessionStart hook) → index (set by `/checkpoint`, valid only if its cwd is the worktree) → newest transcript for that cwd. The resumed session's SessionStart hook re-injects the note.
 
 ## `--briefing` output
 
