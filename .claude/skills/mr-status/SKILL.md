@@ -2,7 +2,7 @@
 name: mr-status
 description: Fleet view of all my open GitLab MRs across projects — one status each (draft, blocked, conflicts, requested-changes, red-pipeline, needs-reviewer, waiting-on, pipeline-running, ready), approvals left, threads needing me, whether review was re-requested after my last push, closing issues, the herdr tab handling it, and a suggested action. Read-only; snapshots to a file so a later run shows what changed. Use for "what needs my attention", "status of my MRs", "what changed since last time", or /mr-status.
 argument-hint: "[--user <username>] [--no-herdr]"
-allowed-tools: Bash(python3 ~/.claude/skills/mr-status/scripts/mr_status.py:*), Bash(glab api:*), Bash(herdr tab list:*), Bash(herdr agent list:*), Read
+allowed-tools: Bash(python3 ~/.claude/skills/mr-status/scripts/mr_status.py:*), Bash(glab api:*), Bash(herdr-where:*), Bash(herdr-app ls:*), Bash(hc ls:*), Bash(hc get:*), Bash(herdr tab list:*), Bash(herdr agent list:*), Read
 ---
 
 # MR status (fleet view)
@@ -54,6 +54,8 @@ Judgment the script cannot make: for `red-pipeline`, flake vs real (a job on a f
 
 ## Herdr tab matching
 
+The script reads tabs and agents from whichever Herdr front end it runs in (`herdr-where`: app → `herdr-app ls` + `hc get`, TUI → `herdr tab list` + `herdr agent list`; table: `~/.claude/scripts/herdr-backends.md`). Outside Herdr (`none`) the tab data is empty, a warning says so, and only rule (3) can match.
+
 (1) a herdr agent whose cwd is in the repo and whose branch equals the MR's source branch; (2) tab label with `!<iid>` (e.g. `runner!7775`; project prefix must match); (3) `notes-index.json` if the notes tool provides one. No match → `-`.
 
 ## Overlap
@@ -62,4 +64,4 @@ Judgment the script cannot make: for `red-pipeline`, flake vs real (a job on a f
 
 ## Testing without touching GitLab
 
-`collect --fixtures DIR` reads `DIR/<rest-api-path>.json` (and `DIR/herdr-tab-list.json`, `herdr-agent-list.json`) instead of calling GitLab/herdr. Always use it with a throwaway fixtures dir when changing the script.
+`collect --fixtures DIR` reads `DIR/<rest-api-path>.json` (and, for Herdr, `herdr-app-ls.json` + `hc-get-<t>.json` for the app, or `herdr-tab-list.json` + `herdr-agent-list.json` for the TUI) instead of calling GitLab/herdr; it never consults the live `herdr-where`. Tests: `python3 -I ~/.claude/skills/mr-status/scripts/test_mr_status_herdr.py`. Always use it with a throwaway fixtures dir when changing the script.
